@@ -26,3 +26,14 @@
 - [ ] Separate recovery/sysupgrade work before considering a stable universal release.
 
 No public binary release exists yet. The original experiment used a device-specific embedded EEPROM and local wired MACs; revised scripts intentionally build a read-only radio-disabled bootstrap and independently generate private per-device MACs. These changes have not yet been tested on-device.
+
+## Experimental generic kit gate (new)
+- [ ] Successful clean GitHub Actions kit build, checked module dependency closure and manifest.
+- [ ] Locally assembled read-only RAM image boots with NPU firmware loaded from the filesystem.
+- [ ] The new installer preflights target calibration before any erasure.
+- [ ] Permanent NAND boot uses the same external NPU blob and matching modules.
+- [ ] No MT7915E probe before own EEPROM preparation; validate both radio addresses and actual calibration source.
+- [ ] Test two different physical units; no duplicate locally generated wired IDs or cross-device calibration.
+- [ ] Confirm warm/cold boot, no WAN management, and persistence. Review all redistribution licenses before any public flashable Release.
+
+The source checks exercise shell syntax, generic network config and mocked Linux module dependency ordering only. They are not a build or hardware test.

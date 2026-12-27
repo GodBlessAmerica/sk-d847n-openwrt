@@ -33,6 +33,9 @@ KS=$(wc -c < "$K"); RS=$(wc -c < "$R")
 magic() { od -An -tx1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
 [ "$(magic "$K" 0 16)" = 999999994444444455555555aaaaaaaa ] && [ "$(magic "$K" 480 4)" = d00dfeed ] || fail "Invalid kernel container"
 [ "$(magic "$R" 0 4)" = 68737173 ] || fail "Invalid SquashFS"
+if [ -e /etc/skd847n-kit-installer ]; then
+    /usr/sbin/skd847n-calibration --check || fail "local calibration preflight failed"
+fi
 echo "ERASING stock OS areas on mtd9 and mtd2. Do not disconnect power."
 ubiformat /dev/mtd9 -y
 ubiattach -m 9 -d 0

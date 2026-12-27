@@ -6,12 +6,15 @@ export LC_ALL=C
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 WORK="$TOP/work"
 MODE=${1:-}
-case "$MODE" in bootstrap|device) ;; *) echo "Usage: NPU_FIRMWARE=/path/to/mcode.bin $0 bootstrap|device [private-eeprom.bin]" >&2; exit 2;; esac
+case "$MODE" in bootstrap|device|kit) ;; *) echo "Usage: NPU_FIRMWARE=/path/to/mcode.bin $0 bootstrap|device [private-eeprom.bin] OR $0 kit" >&2; exit 2;; esac
 [[ $EUID != 0 ]] || { echo "Run as a regular build user, not root" >&2; exit 2; }
+verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
+if [[ $MODE != kit ]]; then
 [[ -n ${NPU_FIRMWARE:-} && -f $NPU_FIRMWARE ]] || { echo "Supply the exact authorized NPU firmware locally via NPU_FIRMWARE" >&2; exit 2; }
 NPU_FIRMWARE=$(realpath "$NPU_FIRMWARE")
-verify() { printf '%s  %s\n' "$1" "$2" | sha256sum -c -; }
 verify 056da8ecb66d8aa13248eb974a87b81ad97d96507fc5c526edbe2b98cc992b40 "$NPU_FIRMWARE"
+fi
+if [[ $MODE != device && $# != 1 ]]; then echo "Unexpected extra arguments" >&2; exit 2; fi
 if [[ $MODE == device ]]; then
     [[ $# == 2 && -f $2 ]] || { echo "Supply this unit's extracted EEPROM as argument 2" >&2; exit 2; }
     EEPROM=$(realpath "$2")
@@ -27,7 +30,7 @@ FW="$WORK/firmware-$MODE"
 OUT="$WORK/out-$MODE"
 [[ ! -e $OUT && ! -e $FW ]] || { echo "Move previous $OUT and $FW aside before rebuilding (no automatic deletion)" >&2; exit 2; }
 mkdir -p "$FW/zte/zx279133" "$OUT"
-cp "$NPU_FIRMWARE" "$FW/zte/zx279133/mcode_intel.bin"
+if [[ $MODE != kit ]]; then cp "$NPU_FIRMWARE" "$FW/zte/zx279133/mcode_intel.bin"; fi
 pin_clone() {
     local url=$1 commit=$2 dir=$3
     if [[ ! -d $dir/.git ]]; then
@@ -64,7 +67,7 @@ TC=$(find "$OW/staging_dir" -maxdepth 1 -type d -name 'toolchain-aarch64_generic
 export STAGING_DIR="$OW/staging_dir/target-aarch64_generic_musl"
 export PATH="$TC/bin:$PATH"
 CROSS=aarch64-openwrt-linux-musl-
-if [[ $MODE == device ]]; then
+if [[ $MODE == device || $MODE == kit ]]; then
     mkdir -p "$FW/mediatek"
     (
         cd "$OW"
@@ -75,10 +78,12 @@ if [[ $MODE == device ]]; then
     REG="$OW/dl/wireless-regdb-2026.09.03.tar.xz"
     verify 7a9f8ea21eee5324e6638ace627dd305b3650ae6ca86109317d9ee83702140eb "$MT"
     verify b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d "$REG"
+    if [[ $MODE == device ]]; then
     for f in mt7916_wa.bin mt7916_wm.bin mt7916_rom_patch.bin; do
         tar -xOf "$MT" "mt76-2026.03.19~39c960c3/firmware/$f" > "$FW/mediatek/$f"
     done
     cp "$EEPROM" "$FW/mediatek/mt7916_eeprom.bin"
+    fi
     tar -xOf "$REG" wireless-regdb-2026.09.03/regulatory.db > "$FW/regulatory.db"
     tar -xOf "$REG" wireless-regdb-2026.09.03/regulatory.db.p7s > "$FW/regulatory.db.p7s"
 fi
@@ -112,10 +117,42 @@ cp "$TOP/config/kernel.config" "$L/.config"
 if [[ $MODE == bootstrap ]]; then
     # No radio probe and no generic/fabricated calibration in the read-only bootstrap.
     "$L/scripts/config" --file "$L/.config" --disable MT7915E --disable MAC80211 --disable CFG80211 --disable WLAN_VENDOR_MEDIATEK --disable WLAN --set-str EXTRA_FIRMWARE zte/zx279133/mcode_intel.bin
+elif [[ $MODE == kit ]]; then
+    # Radio probing must occur only after the unit's EEPROM is extracted.
+    # The NPU blob is inserted in the local RAM/root filesystem, not the kernel.
+    "$L/scripts/config" --file "$L/.config" --module MT7915E --module MT76_CORE --module MT76_CONNAC_LIB --set-str EXTRA_FIRMWARE "regulatory.db regulatory.db.p7s"
 fi
 make -C "$L" ARCH=arm64 CROSS_COMPILE="$CROSS" olddefconfig
+if [[ $MODE == kit ]]; then
+    grep -qx 'CONFIG_MT7915E=m' "$L/.config"
+    grep -qx 'CONFIG_MT76_CORE=m' "$L/.config"
+    grep -qx 'CONFIG_MT76_CONNAC_LIB=m' "$L/.config"
+    grep -qx 'CONFIG_EXTRA_FIRMWARE="regulatory.db regulatory.db.p7s"' "$L/.config"
+fi
 make -C "$L" ARCH=arm64 CROSS_COMPILE="$CROSS" -j"$JOBS" Image
 gzip -n -9 -c "$L/arch/arm64/boot/Image" > "$OUT/Image-v2.0.gz"
+if [[ $MODE == kit ]]; then
+    command -v modinfo >/dev/null || { echo "Install host kmod (modinfo)" >&2; exit 2; }
+    make -C "$L" ARCH=arm64 CROSS_COMPILE="$CROSS" -j"$JOBS" modules
+    mkdir -p "$OUT/common/usr/lib/skd847n/modules" "$OUT/common/usr/sbin"
+    python3 "$TOP/scripts/stage-modules.py" "$L" "$OUT/common/usr/lib/skd847n/modules"
+    "${CROSS}strip" --strip-debug "$OUT/common/usr/lib/skd847n/modules/"*.ko
+    "${CROSS}gcc" -Wall -Wextra -O2 -I"$STAGING_DIR/usr/include" \
+        -L"$STAGING_DIR/usr/lib" "$REF/package/zte/zte-wlan-caldata/src/zte-wlan-caldata.c" \
+        -o "$OUT/common/usr/sbin/zte-wlan-caldata" -lz
+    cp "$TOP/scripts/calibration-on-device.sh" "$OUT/common/usr/sbin/skd847n-calibration"
+    chmod 755 "$OUT/common/usr/sbin/skd847n-calibration"
+    cp "$BIN/openwrt-armsr-armv8-rootfs.cpio.gz" "$OUT/rootfs.cpio.gz"
+    cp "$BIN/openwrt-armsr-armv8-generic-rootfs.tar.gz" "$OUT/rootfs.tar.gz"
+    cp "$L/.config" "$OUT/kernel.config"
+    # Never package a local absolute path.
+    sed -i 's|^CONFIG_EXTRA_FIRMWARE_DIR=.*|CONFIG_EXTRA_FIRMWARE_DIR="firmware"|' "$OUT/kernel.config"
+    printf '%s\n' 'sk-d847n-kit-v1' > "$OUT/KIT"
+    git -C "$TOP" rev-parse HEAD > "$OUT/SOURCE-COMMIT" 2>/dev/null || echo unversioned > "$OUT/SOURCE-COMMIT"
+    (cd "$OUT"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+    echo "Generic kit (NOT bootable yet) in $OUT. Assemble locally with authorized firmware."
+    exit 0
+fi
 # Copy safe defaults into the initramfs archive. The device mode has a
 # persistent, locally generated pair of addresses tied to that EEPROM.
 python3 "$TOP/scripts/network-config.py" "$MODE" "$OUT/overlay" "$OUT" ${EEPROM:+"$EEPROM"}
