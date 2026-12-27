@@ -1,0 +1,46 @@
+/dts-v1/;
+
+/ {
+    description = "OpenWrt SK-D847N V2.0";
+    #address-cells = <1>;
+
+    images {
+        kernel-1 {
+            description = "Linux 7.3.10";
+            data = /incbin/("Image-v2.0.gz");
+            type = "kernel";
+            arch = "arm64";
+            os = "linux";
+            compression = "gzip";
+            load = <0x80200000>;
+            entry = <0x80200000>;
+
+            hash-1 {
+                algo = "crc32";
+            };
+        };
+
+        fdt-1 {
+            description = "Skyworth SK-D847N";
+            data = /incbin/("sk-d847n-v2.0-permanent.dtb");
+            type = "flat_dt";
+            arch = "arm64";
+            compression = "none";
+            load = <0x82000000>;
+
+            hash-1 {
+                algo = "crc32";
+            };
+        };
+    };
+
+    configurations {
+        default = "conf@133";
+
+        conf@133 {
+            description = "SK-D847N Permanent Boot";
+            kernel = "kernel-1";
+            fdt = "fdt-1";
+        };
+    };
+};

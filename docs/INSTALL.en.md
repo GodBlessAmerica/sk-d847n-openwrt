@@ -1,0 +1,13 @@
+# Installation overview (experimental)
+
+Only work on your own authorized device. This is not a tested mass-production installer. See the [detailed Chinese guide](INSTALL.zh-CN.md) for exact partition layout, serial/TFTP settings, backup and transfer commands.
+
+1. On a non-root Ubuntu/WSL Linux filesystem, install OpenWrt and kernel build dependencies. Clone the repo. Obtain the exact authorized, locally supplied NPU microcode listed in [SOURCES.md](SOURCES.md).
+2. Run `NPU_FIRMWARE=/absolute/path/to/file bash scripts/build.sh bootstrap`. This produces a wired-only, read-only RAM image; neither factory data nor Wi-Fi calibration is embedded. The newly assembled script has **not yet been tested end-to-end**.
+3. With optical and upstream WAN disconnected, attach voltage-compatible TTL (GND, crossed TX/RX; no VCC), 115200 8N1 no flow control. Interrupt U-Boot and use TFTP 192.168.50.100 -> device 192.168.50.1; load 0x88000000 and `bootm 0x88000000#conf@133`. Do not save U-Boot environment.
+4. Confirm the exact SK-D847N board and NAND geometry and that ALL MTDs are read-only. Back up the stock flash/bootloader, WLAN and parameter partitions privately. Use `scripts/extract-calibration.sh WLAN_FILE PARAMETER_FILE private/mt7916-eeprom.bin` with the unit's own 4 MiB WLAN and 4 MiB parameter partitions. Do not proceed on extraction failure.
+5. Run `NPU_FIRMWARE=/absolute/path/to/file bash scripts/build.sh device private/mt7916-eeprom.bin`. Keep work/out-device artifacts private; this is an individualized firmware, not a universal release.
+6. Use the device-specific RAM installer over TFTP. Verify only mtd1, mtd2, mtd8 and mtd9 are writable and expected sizes/labels match. Transfer kernel1.bin and rootfs.squashfs to /tmp, verify both SHA256 against the local manifest, review `scripts/flash.sh` and explicitly authorize its destructive operations. It formats concatenated mtd9 and writes kernel1; it does not intentionally alter the protected partitions. Do not rerun blindly after any failure. Keep power stable.
+7. Only after both read-back hashes pass, reboot manually and observe UART. Configure a strong password before reconnecting WAN, check /rom and /overlay, set legal radio country and validate this unit's own calibration before enabling APs. See [verification](VERIFICATION.md). No official sysupgrade, no blanket apk upgrades, no generic armsr 6.12 kernel modules.
+
+No binary is published. The original manual experiment booted from NAND successfully on one unit; the general-purpose build/bootstrap/flash wrappers and other revisions remain experimental. If the hardware, U-Boot or NAND differs, stop rather than trying the write procedure.

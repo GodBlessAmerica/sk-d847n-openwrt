@@ -1,0 +1,13 @@
+diff --git a/package/utils/mtd-utils/Makefile b/package/utils/mtd-utils/Makefile
+index 482785f..d192f05 100644
+--- a/package/utils/mtd-utils/Makefile
++++ b/package/utils/mtd-utils/Makefile
+@@ -36,7 +36,7 @@ define Package/mtd-utils/Default
+   SECTION:=utils
+   CATEGORY:=Utilities
+   URL:=http://www.linux-mtd.infradead.org/
+-  DEPENDS:=@NAND_SUPPORT
++  DEPENDS:=
+ endef
+ 
+ define Package/ubi-utils
